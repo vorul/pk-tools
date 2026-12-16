@@ -103,10 +103,11 @@
   const heads = [...document.querySelectorAll("#result h2")].map((h) => h.textContent).join(", ");
   check("Show working: recheck, chart, working and note", /When to recheck/.test(heads) && /Dose vs steady-state/.test(heads) && /Working/.test(heads) && /Chart note/.test(heads), heads);
   const note = ($("noteText") || {}).value || "";
-  check("chart note includes the order and recheck plan", /Order|Then/.test(note) && /Recheck/.test(note), note.slice(0, 120));
+  check("chart note includes the order and recheck plan", /Proposed dose/.test(note) && /Recheck/.test(note), note.slice(0, 120));
   check("chart note uses the results unit", /µmol\/L/.test(note), note.slice(0, 120));
-  check("chart note lists the patient", /Patient: 45 y male, (70|69\.9) kg, 178 cm, albumin 44 g\/L, CrCl > 25 mL\/min\./.test(note) && !/ICU/.test(note), note);
-  check("chart note lists the tab inputs", /Taking ER capsules 100 mg q8h for 21 days; Level 32 µmol\/L → target 60 µmol\/L\.$/.test(note) && !/trough on|Method/.test(note), note);
+  check("chart note starts with the patient", /^Patient: 45 y male, (70|69\.9) kg, 178 cm, albumin 44 g\/L, CrCl > 25 mL\/min\.\n/.test(note) && !/ICU/.test(note), note);
+  check("chart note lists the tab inputs", /\nTaking ER capsules 100 mg q8h for 21 days; Level 32 µmol\/L → target 60 µmol\/L\.\n/.test(note) && !/trough on|Method/.test(note), note);
+  check("chart note order: previous, proposed, new level, recheck", /Previous dose: phenytoin sodium ER 100 mg PO q8h \(300 mg\/day\)\.[\s\S]*Proposed dose: .*mg\/day\)\.\nExpected level[^\n]*\nRecheck levels/.test(note), note);
   check("chart note has no model internals", !/Km|Vmax|Bayesian|normal-binding/.test(note), note);
   click('#result button[data-act="opts"]'); click('#result button[data-act="work"]');
   check("panels close again", !/Daily dose options/.test($("result").textContent));

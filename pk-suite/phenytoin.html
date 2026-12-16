@@ -1416,7 +1416,9 @@ function holdHTML(plan, tau, V, vdWt) {
     </tbody></table></div><p class="hint">Levels in ${RU}, normal binding. One held dose = ${tau} h. Vd ${fmt(V, 1)} L (${fmt(vdWt, 1)} kg); a larger Vd means a slower fall. Assumes no further absorption, so real levels fall somewhat more slowly. Holding is most useful when there are signs of toxicity.</p></section>`;
 }
 // Chart-note helpers: plain wording, no model internals (those stay under Show working).
-const corrected = (pm) => Math.abs(pm.factor - 1) > 0.005;
+const previousNote = (form, dose, tau) => `Previous dose: ${regimenNow(form, dose, tau)} (${fmtMg((dose * 24) / tau)} mg/day).`;
+const proposedNote = (form, give, daily, when) => `Proposed dose: ${orderText(form, give)} (${fmtMg(daily)} mg/day)${when ? `, ${when}` : ""}.`;
+const corrected = (pm) =>Math.abs(pm.factor - 1) > 0.005;
 const correctedNote = (pm, Cnb) => (corrected(pm) ? [`Corrected for binding, the level is ${L(Cnb)}.`] : []);
 function recheckNote(items) {
   const when = items.filter((r) => r.day !== null && r.day !== undefined).map((r) => r.when.toLowerCase());
@@ -1465,7 +1467,7 @@ function invalidHTML(msg) { return `<section class="card order"><p class="hint" 
 function extrasHTML({ opts, work }) { return (showOpts && opts ? opts : "") + (showWork && work ? work : ""); }
 
 // Standard result for tabs that end in a new maintenance dose.
-function doseResult(o, pm, { from, nowText, workRows, noteLines, chartPoints, currentGive, extraInfo = [] }) {
+function doseResult(o, pm, { from, nowText, workRows, noteLines, chartPoints, currentGive, prev, extraInfo = [] }) {
   const pl = o.plan;
   const holding = pl.hold && pl.CnbNew < o.Cnb && pl.holdDoses > 0;
   const lines = [];
@@ -1481,7 +1483,8 @@ function doseResult(o, pm, { from, nowText, workRows, noteLines, chartPoints, cu
     `Levels in ${RU}. Options are ${stepText(pl)}; the highlighted row is closest to target without going above range. No ${FORM_NAME[pl.form]} dose at or above ${fmtMg(o.Vm / pl.S)} mg/day reaches steady state.`);
   let work = recheckHTML(pl.recheck, pl.holdHrs, `Day 0 is the first dose of ${fmtMg(pl.rounded)} mg/day${pl.holdHrs ? `, after the ${pl.holdHrs} h hold` : ""}. Draw troughs just before a dose.`);
   if (holding) work += holdHTML(pl, o.tau, pm.V, pm.vdWt);
-  const note = [...lines.map((l) => `${l.tag}: ${l.text}`), ...noteLines,
+  // Note order: (patient and inputs, added in render) → previous dose and calculations → proposed dose → new level → monitoring.
+  const note = [previousNote(...prev), ...noteLines, ...(holding ? [`Hold: ${lines[0].text}`] : []), proposedNote(pl.form, pl.give, pl.rounded, holding ? "after the hold" : ""),
     `Expected level on the new dose: ${L(pl.CnbNew)}${corrected(pm) ? ` (lab total about ${L(pl.measuredNew)})` : ""}.`,
     recheckNote(pl.recheck)].join("\n");
   currentNote = note;
@@ -1508,7 +1511,7 @@ function renderAdjust(p) {
     [`Steady state reached by (Eq 14.24)${badge("ssCheck")}`, `${fmt(pl.ssTotal, 0)} days`], [`t90 from zero on new dose${badge("t90")}`, `${fmt(pl.t90zero, 0)} days`]);
   if (o.empiric) work.push([`Empiric: +${o.empiric.step} mg/day → ${fmtMg(o.empiric.daily)}`, L(o.empiric.Cnb)]);
   return doseResult(o, pm, {
-    from: "from current", nowText: ["Now, normal binding", `${L(o.Cnb)} ${levelPill(o.Cnb)}`], workRows: work, currentGive: `${p.a_dose} mg ${interval(p.a_tau)}`,
+    from: "from current", nowText: ["Now, normal binding", `${L(o.Cnb)} ${levelPill(o.Cnb)}`], workRows: work, currentGive: `${p.a_dose} mg ${interval(p.a_tau)}`, prev: [o.form, p.a_dose, p.a_tau],
     extraInfo: [["Method", METHOD[o.method]], ...(o.method === "km" && o.Km === 4 ? [] : [["Cross-check, Km 4 (Winter)", `${fmtMg(mt.winter4.rounded)} mg/day; chosen dose → ${L(mt.winter4.CnbAtChosen)}`]])],
     noteLines: correctedNote(pm, o.Cnb),
     chartPoints: [{ d: o.dailyProduct, c: o.Cnb, color: "var(--muted)", label: "Grey: current" }, { d: pl.rounded, c: pl.CnbNew, color: "var(--accent)", label: "teal: new dose" }],
@@ -1536,7 +1539,7 @@ function renderStart(p) {
   const work = [["Population Vmax", `${fmt(o.Vm, 0)} mg/day (${fmt(o.VmPerKg, 1)} mg/kg/day)`], ...bindRows(pm), ...patientRows(pm),
     [`Time from zero to 50% / 90% / 99% of SS${badge("t90")}`, pl.fractions.filter((x) => [0.5, 0.9, 0.99].includes(x.f)).map((x) => fmt(x.days, 1)).join(" / ") + " d"]];
   if (loaded) work.unshift(["Loading dose = V × C ÷ S", `${fmt(pm.V, 1)} × ${Lv(p.s_loadTarget)} ${RU} ÷ ${o.load.S}`]);
-  const note = [...lines.map((l) => `${l.tag}: ${l.text}`), `Expected steady-state level: ${L(pl.CnbNew)}.`,
+  const note = [...(loaded ? [`Load: ${lines[0].text}`] : []), proposedNote(pl.form, pl.give, pl.rounded, loaded ? "starting 12–24 h after the load" : ""), `Expected steady-state level: ${L(pl.CnbNew)}.`,
     `Check levels: ${o.recheck.filter((r) => r.when !== "Then").map((r) => r.when.toLowerCase()).join(", ")}.`].join("\n");
   currentNote = note;
   const opts = optionsHTML(pl.rows, pl.form, pm.factor, null, "", `Levels in ${RU}, from population parameters. Options are ${stepText(pl)}.`);
@@ -1556,7 +1559,7 @@ function renderTwo(p) {
     const work = [["Regimen 1 as acid (R1)", `${fmt(o.R1, 0)} mg/day → ${L(o.C1)}`], ["Regimen 2 as acid (R2)", `${fmt(o.R2, 0)} mg/day → ${L(o.C2)}`], ...bindRows(pm),
       ["Km = (R2 − R1)/(R1/C1 − R2/C2)", `${fmt(o.Km, 2)} mg/L`], ["Vmax = R1(Km + C1)/C1", `${fmt(o.Vm, 0)} mg/day`], [`Vmax per kg (of ${fmt(pm.dosingWt, 1)} kg)`, `${fmt(o.VmPerKg, 1)} mg/kg/day`], ...patientRows(pm).slice(1)];
     return doseResult(o, pm, {
-      from: "from current", nowText: ["Patient Km / Vmax", `${fmt(o.Km, 2)} mg/L · ${fmt(o.Vm, 0)} mg/day`], workRows: work, currentGive: `${p.t_dose2} mg ${interval(p.t_tau2)}`,
+      from: "from current", nowText: ["Patient Km / Vmax", `${fmt(o.Km, 2)} mg/L · ${fmt(o.Vm, 0)} mg/day`], workRows: work, currentGive: `${p.t_dose2} mg ${interval(p.t_tau2)}`, prev: [p.t_form2, p.t_dose2, p.t_tau2],
       noteLines: corrected(pm) ? [`Corrected for binding, the levels are ${Lv(o.C1)} and ${L(o.C2)}.`] : [],
       chartPoints: [{ d: ((p.t_dose1 * 24) / p.t_tau1) * SALT[p.t_form1] / SALT[p.t_form2], c: o.C1, color: "var(--muted)", label: "Grey: measured regimens" }, { d: o.dailyProduct, c: o.C2, color: "var(--muted)" }, { d: o.plan.rounded, c: o.plan.CnbNew, color: "var(--accent)", label: "teal: new dose" }],
     });
@@ -1569,7 +1572,7 @@ function renderTwo(p) {
     ...(o.bayesTime.invalid ? [] : [["", `predicted time between levels ${fmt(o.bayesTime.tPred, 2)} d (observed ${fmt(o.t, 2)}); Vmax prior ${fmt(o.bayesTimeVm0, 0)} mg/day`]]),
     ["Using", { bayes: "Bayesian fit, levels", bayesTime: "Bayesian fit, time between levels", mb: "Mass balance" }[p.t_method] || "Mass balance"], ["Current dose would settle at", L(o.ssPred)], ...patientRows(pm).slice(1)];
   return doseResult(o, pm, {
-    from: "from current", nowText: ["Current dose would settle at", `${L(o.ssPred)} ${levelPill(o.ssPred)}`], workRows: work, currentGive: `${p.t_dose} mg ${interval(p.t_tau)}`,
+    from: "from current", nowText: ["Current dose would settle at", `${L(o.ssPred)} ${levelPill(o.ssPred)}`], workRows: work, currentGive: `${p.t_dose} mg ${interval(p.t_tau)}`, prev: [o.form, p.t_dose, p.t_tau],
     noteLines: [...(corrected(pm) ? [`Corrected for binding, the levels are ${Lv(o.C1)} and ${L(o.C2)}.`] : []), isFinite(o.ssPred) ? `On the current dose the level would settle at ${L(o.ssPred)}.` : "On the current dose the level would keep rising."],
     chartPoints: [{ d: o.dailyProduct, c: o.ssPred, color: "var(--muted)", label: "Grey: where the current dose settles" }, { d: o.plan.rounded, c: o.plan.CnbNew, color: "var(--accent)", label: "teal: new dose" }],
   });
@@ -1609,7 +1612,7 @@ function renderHist(p) {
     ...(o.planExplicit ? [["New regimen, bolus SS trough / peak", `${Lv(o.planExplicit.min)} / ${L(o.planExplicit.max)}`]] : []),
     ...patientRows(pm).slice(1)];
   const html = doseResult(o, pm, {
-    from: "from current", nowText: [`Next trough (${fmt(o.tNow, 0)} h)`, `${L(o.Cnb)} ${levelPill(o.Cnb)}`], workRows: work, currentGive: `${p.h_dose} mg ${interval(p.h_tau)}`,
+    from: "from current", nowText: [`Next trough (${fmt(o.tNow, 0)} h)`, `${L(o.Cnb)} ${levelPill(o.Cnb)}`], workRows: work, currentGive: `${p.h_dose} mg ${interval(p.h_tau)}`, prev: [o.form, p.h_dose, p.h_tau],
     noteLines: [`On the current dose the next trough would be about ${L(o.Cnb)}.`],
     chartPoints: [{ d: o.dailyProduct, c: o.ssCurrent, color: "var(--muted)", label: "Grey: where the current dose settles" }, { d: o.plan.rounded, c: o.plan.CnbNew, color: "var(--accent)", label: "teal: new dose" }],
   });
@@ -1633,7 +1636,7 @@ function renderStop(p) {
     ${o.decline.map((r) => `<tr class="${o.daysToTarget > 0 && Math.abs(r.h / 24 - o.daysToTarget) < 0.25 ? "sel" : ""}"><td>${r.h ? hours(r.h) : "Now"}</td><td>${Lv(r.c)}</td><td>${Lv(r.c * pm.factor)}</td><td>${levelPill(r.c)}</td></tr>`).join("")}
     </tbody></table></div><p class="hint">Levels in ${RU}. Km ${o.Km} mg/L, Vd ${fmt(pm.V, 1)} L; assumes absorption has finished.</p></section>`;
   const work = [...bindRows(pm), ["Levels, normal binding", `${Lv(o.C1)}${o.C2 > 0 ? ` → ${Lv(o.C2)}` : ""} ${RU}`], ["Vmax = V[Km·ln(C1/C2) + C1 − C2]/t", `${fmt(o.Vm, 0)} mg/day`], [`Vmax per kg (of ${fmt(pm.dosingWt, 1)} kg)`, `${fmt(o.VmPerKg, 1)} mg/kg/day`], ...patientRows(pm)];
-  const note = [...lines.map((l) => `${l.tag}: ${l.text}`), ...correctedNote(pm, o.Cnow), `Expected level on the restart dose: ${L(pl.CnbNew)}.`,
+  const note = [...correctedNote(pm, o.Cnow), ...(o.daysToTarget > 0 ? [`Hold: ${lines[0].text}`] : []), proposedNote(pl.form, pl.give, pl.rounded, o.daysToTarget > 0 ? "after the hold" : ""), `Expected level on the restart dose: ${L(pl.CnbNew)}.`,
     `Recheck levels: ${o.recheck.filter((r) => r.when !== "Then").map((r) => r.when.toLowerCase()).join(", ")}.`].join("\n");
   currentNote = note;
   const opts = optionsHTML(pl.rows, pl.form, pm.factor, null, "", `Restart options, levels in ${RU}. Options are ${stepText(pl)}.`);
@@ -1655,7 +1658,7 @@ function renderLoad(p) {
     let html = orderCard({ lines, sub: `${fmt(ld.perKg, 1)} mg/kg · then continue maintenance`, right: { label: ld.route === "oral" ? "Expected peak" : "Expected after", value: Lv(ld.route === "oral" ? ld.peak : ld.expected), pill: levelPill(ld.route === "oral" ? ld.peak : ld.expected) },
       info: [["Now, normal binding", `${L(o.Cnb)} ${levelPill(o.Cnb)}`], ["Check a level", sample], ["Flags", flagsText(o.alerts)]], opts: false });
     html += alertsHTML(o.alerts);
-    const note = [`Load: ${loadLine(ld)}`, ...correctedNote(pm, o.Cnb), `Goal level ${L(o.T)}. Check a level ${sample}.`].join("\n");
+    const note = [...correctedNote(pm, o.Cnb), `Load: ${loadLine(ld)}`, `Goal level: ${L(o.T)}.`, `Check a level ${sample}.`].join("\n");
     currentNote = note;
     return html + extrasHTML({ work: workHTML([["LD = V × (Cgoal − Cnow) ÷ S", `${fmt(pm.V, 1)} × (${Lv(o.T)} − ${Lv(o.Cnb)}) ÷ ${ld.S}`], ...bindRows(pm), ...patientRows(pm).slice(1, 3)]) + noteHTML(note) });
   }
@@ -1665,7 +1668,7 @@ function renderLoad(p) {
     right: o.Cnb ? { label: "Predicted on new product", value: Lv(pl.CnbNew), pill: levelPill(pl.CnbNew) } : null,
     info: o.Cnb ? [["Now, normal binding", L(o.Cnb)], ["If given mg for mg", `${L(o.mgForMg.Cnb)} ${levelPill(o.mgForMg.Cnb)}`], ["Recheck troughs", recheckDates(o.recheck, 0)], ["Flags", flagsText(o.alerts)]] : [["Recheck troughs", recheckDates(o.recheck, 0)], ["Flags", flagsText(o.alerts)]], opts: !!o.Cnb });
   html += alertsHTML(o.alerts);
-  const note = [...lines.map((l) => `${l.tag}: ${l.text}`), ...(o.Cnb ? [`Expected level on the new product: ${L(pl.CnbNew)}.`] : []), "Recheck levels: day 5, day 14."].join("\n");
+  const note = [previousNote(o.from, p.l_fromDose, p.l_fromTau), proposedNote(o.to, pl.give, pl.rounded, ""), ...(o.Cnb ? [`Expected level on the new product: ${L(pl.CnbNew)}.`] : []), "Recheck levels: day 5, day 14."].join("\n");
   currentNote = note;
   let workH = recheckHTML(o.recheck, 0, "Day 0 is the first dose of the new product.");
   if (o.Cnb) workH += `<div class="two">${chartSVG({ form: o.to, S: pl.S, Vm: o.Vm, Km: o.Km, points: [{ d: o.equiv, c: o.Cnb, color: "var(--muted)", label: "Grey: current level" }, { d: pl.rounded, c: pl.CnbNew, color: "var(--accent)", label: "teal: new product" }] })}${workHTML([["New = current × S_old ÷ S_new", `${fmtMg(o.daily)} × ${SALT[o.from]} ÷ ${SALT[o.to]}`], ["Vmax from current level", `${fmt(o.Vm, 0)} mg/day`], ...bindRows(pm), ...patientRows(pm).slice(0, 1)])}</div>`;
@@ -1684,7 +1687,7 @@ function renderInterp(p) {
     right: { label: "Normal-binding equivalent", value: Lv(o.Cnb), pill: levelPill(o.Cnb) },
     info: [["Measured total", L(p.i_level)], [o.freeMeasured ? "Measured free" : "Estimated free", `${Lf(o.free)} (goal ${Lv(1, Q.phenFree.dec[RU])}–${Lf(2)})`], ["Binding factor", fmt(pm.factor, 3)], ["Flags", flagsText(o.alerts)]], opts: false, copyLabel: "Copy note" });
   html += alertsHTML(o.alerts);
-  const note = [`Phenytoin level ${L(p.i_level)}${corrected(pm) ? `, or ${L(o.Cnb)} corrected for binding` : ""}. Target range for this patient: ${Lv(o.range[0])}–${L(o.range[1])}. ${o.freeMeasured ? "Measured" : "Estimated"} free level ${Lf(o.free)}.`,
+  const note = [`${corrected(pm) ? `Corrected for binding, the level is ${L(o.Cnb)}. ` : ""}Target range for this patient: ${Lv(o.range[0])}–${L(o.range[1])}. ${o.freeMeasured ? "Measured" : "Estimated"} free level ${Lf(o.free)}.`,
     ...(o.crrt ? [`CRRT removes about ${fmt(o.crrt.removed, 0)} mg/day: add ${fmt(o.crrt.product, 0)} mg/day ${FORM_NAME[o.crrt.form]}.`] : [])].join("\n");
   currentNote = note;
   return html + extrasHTML({ work: workHTML([...bindRows(pm), ["Normal binding = total ÷ factor", L(o.Cnb)], ["Range = 10–20 mg/L × factor", `${Lv(o.range[0])}–${L(o.range[1])}`]]) + noteHTML(note) });
@@ -1727,7 +1730,7 @@ function render() {
   currentNote = "";
   try { $("result").innerHTML = RENDER[activeTab](p); }
   catch (e) { $("result").innerHTML = invalidHTML("Something in the inputs can't be calculated. Check for blank or zero values."); console.error(e); currentNote = ""; }
-  if (currentNote) { currentNote += "\n" + enteredText(p); const t = $("noteText"); if (t) t.value = currentNote; }
+  if (currentNote) { currentNote = enteredText(p) + "\n" + currentNote; const t = $("noteText"); if (t) t.value = currentNote; }
 }
 
 // The inputs as entered, for the copied note: each control is replaced by its value (selects by their label, units from the unit button).
