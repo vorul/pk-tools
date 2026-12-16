@@ -352,7 +352,7 @@ details p { margin: 0; }
         <p><b>Time-based Bayesian</b> (site workbook "Bayesian 2NonSteadyStateLevels"): fits the time between two levels, <code>((T<sub>obs</sub> − T<sub>pred</sub>)/(0.1·T<sub>obs</sub>))² + ((Vmax − Vmax<sub>pop</sub>)/(0.4·Vmax<sub>pop</sub>))² + ((Km − Km<sub>pop</sub>)/(0.4·Km<sub>pop</sub>))²</code>, with T<sub>pred</sub> the closed-form time between levels. The site prior is Vmax 7 mg/kg/day; the literature model uses the age-group Vmax. Fits are solved with the suite optimizer (Levenberg-Marquardt), which finds the true minimum the workbook's saved Solver result misses.</p>
         <p><b>Dose history</b> (explicit workbook; Goličnik 2011, Tang &amp; Xiao 2007). Each dose is an instant bolus. Between doses <code>C(t) = Km·W((C<sub>0</sub>/Km)·e<sup>(C<sub>0</sub> − (Vmax/V)·t)/Km</sup>)</code>, with W the Lambert W function solved exactly (the workbook uses an approximation good to 0.2%). Bolus steady state: the peak P solves <code>C(P, τ) + S·D/V = P</code> (equal to the workbook's Z), and trough = P − S·D/V. The MAP fit uses the workbook priors (CV 0.4 on Km, Vmax/V and, optionally, Vd) and a level error of 0.1 × observed. Fitted values outside 0.2–1.8 × population (the workbook Solver bounds) are flagged. Fit Vd only when a peak is available.</p>
         <p><b>Loading</b> (Eq 14.28, 14.32, 14.29): <code>LD = V·(Cdesired − Cobserved)/S</code>; after IV <code>C0 = S·LD/V</code>; oral peak about <code>0.5·S·LD/V</code>. Binding does not change the loading dose. Maximum IV rates: phenytoin 50 mg/min (25 elderly or cardiac; children 1 mg/kg/min), fosphenytoin 150 mg PE/min (children 3 mg PE/kg/min). Oral loads: ≤ 400 mg per dose every 2 h. Sample 2 h after IV phenytoin, 4 h after fosphenytoin, 24 h after an oral load. <b>Switch</b> (Eq 14.35): new dose = dose × S<sub>old</sub>/S<sub>new</sub>. <b>CRRT</b> (Eq 14.38): removed mg/day = unbound level × effluent L/h × 24.</p>
-        <p><b>Timing and rounding.</b> Steady-state check (Eq 14.24) <code>(115 + 35C)·C/(R × 70/wt)</code> days; t90 (Eq 14.23); time between levels integrates <code>V·dC/dt = R − Vmax·C/(Km + C)</code>. Recheck day 3 (dose ≥ 85% of Vmax, &gt; 15% increase, or predicted &gt; 18 mg/L) or day 5, then at the model's 90% time (≥ day 7). Doses round to 100 + 30 mg capsule combinations (≤ two 30 mg per dose, doses within 30 mg), whole 50 mg chewables, or 25 mg steps, choosing the predicted level closest to target within 10–20 mg/L.</p>
+        <p><b>Timing and rounding.</b> Steady-state check (Eq 14.24) <code>(115 + 35C)·C/(R × 70/wt)</code> days; t90 (Eq 14.23); time between levels integrates <code>V·dC/dt = R − Vmax·C/(Km + C)</code>. Recheck on day 3 when the change is risky (dose ≥ 85% of Vmax, &gt; 15% increase, or predicted &gt; 18 mg/L), then at the model's 90% time (≥ day 7); a smaller change waits for the 90% level only. After a hold, a level before restarting is drawn only if toxicity persists. A new start checks after any load, on day 2–3, then at the 90% time. Doses round to 100 + 30 mg capsule combinations (≤ two 30 mg per dose, doses within 30 mg), whole 50 mg chewables, or 25 mg steps, choosing the predicted level closest to target within 10–20 mg/L.</p>
         <p><b>Not modeled.</b> Interacting drugs, enteral feeds, hepatic disease, pregnancy, neonates, oral absorption (the dose-history model treats doses as instant). <b>Shared code.</b> Body weights, Cockcroft-Gault, rounding and the fitting engine come from the PK Suite library (lib/pkcore.js). The creatinine field only checks the renal-status choice; doses don't depend on it.</p>
         <p><b>Based on.</b> Marshall Pierce, PharmD. Pharmacokinetic Drug Dosing: <a href="https://pkineticdrugdosing.com/index.html" target="_blank" rel="noopener">pkineticdrugdosing.com</a>, including the <a href="https://pkineticdrugdosing.com/documents/phenytoin.html" target="_blank" rel="noopener">phenytoin dosing page</a> and its Phenytoin_Dosing.xlsx and PhenytoinexplicitequationSolving.xlsm calculators. This tool reimplements those methods; any errors are its own.</p>
         <p><b>Other sources.</b> Winter ME. Basic Clinical Pharmacokinetics, 6th ed., ch. 14 (Phenytoin). Tang S, Xiao Y. J Pharmacokinet Pharmacodyn 2007;34:807–827. Goličnik M. Eur J Drug Metab Pharmacokinet 2011;36:121–127. Murphy JE. Clinical Pharmacokinetics, 2005 (population Km and Vmax).</p>
@@ -764,9 +764,11 @@ function recheckPlan({ Cnb, CnbNew, Rr, Vm, rounded, current, pctChange, settle,
   const recheck = [];
   const saturation = Rr / Vm;
   const ssNew = isFinite(CnbNew) ? ((115 + 35 * CnbNew) * CnbNew) / ((Rr * 70) / wt) : Infinity;
-  if (highNow) {
-    recheck.push({ day: holdHrs ? 0 : 1, when: holdHrs ? `End of the hold (${holdHrs} h)` : "Within 24 h",
-      why: "The level is above range. A level before restarting confirms it has fallen; skip it if there are no signs of toxicity and the hold is short." });
+  if (highNow && holdHrs) {
+    // Undated, so it stays out of the routine list: drawn only if toxicity persists (user's choice, fewer draws).
+    recheck.push({ day: null, ifToxic: true, when: "Before restart, only if still toxic", why: `Not routine. Draw a level at the end of the ${holdHrs} h hold only if signs of toxicity persist, to confirm it has fallen before restarting.` });
+  } else if (highNow) {
+    recheck.push({ day: 1, when: "Within 24 h", why: "The level is above range. Recheck it within a day." });
   }
   if (rounded === current) {
     recheck.push(ssLeft > 0
@@ -778,11 +780,12 @@ function recheckPlan({ Cnb, CnbNew, Rr, Vm, rounded, current, pctChange, settle,
     if (saturation > 0.85) reasons.push(`the new dose is ${Math.round(saturation * 100)}% of Vmax, where small errors in Vmax move the level a lot`);
     if (pctChange > 15) reasons.push(`the dose rises ${Math.round(pctChange)}%`);
     if (CnbNew > 18) reasons.push("the predicted level is near the top of the range");
-    const d = tight ? 3 : 5;
-    recheck.push({ day: d, when: `Day ${d}`,
+    const hasSS = isFinite(settle) && settle > 0;
+    // A small, safe change skips the early trend level and waits for the steady-state level (user's choice, fewer draws).
+    if (tight || !hasSS) recheck.push({ day: tight ? 3 : 5, when: `Day ${tight ? 3 : 5}`,
       why: tight ? `Early check because ${reasons.join(" and ")}. A level already above the prediction means Vmax was overestimated.`
         : "Early check of the trend. It won't be at steady state yet; compare it with the trajectory, not the target." });
-    if (isFinite(settle) && settle > 0) {
+    if (hasSS) {
       const d2 = Math.max(Math.ceil(settle), 7);
       recheck.push({ day: d2, when: `Day ${d2}`,
         why: `Model estimate for reaching 90% of the new steady state${isFinite(ssNew) && ssNew > d2 * 1.5 ? `. Winter's conservative estimate is day ${Math.round(ssNew)}; if this level is still changing, repeat it then` : ""}. Use this level to confirm the dose.` });
@@ -926,9 +929,9 @@ function startCalc(p, pm) {
     r.push({ day: null, when: "Post-load level", why: `${when[0].toUpperCase() + when.slice(1)}. Expect about ${(p.L || defaultL)(p.s_load === "oral" ? out.load.peak : out.load.expected)} (normal binding). If it is well below, use the top-up load on the Load or switch tab.` });
   }
   r.push({ day: 3, when: "Day 2–3", why: "First level on maintenance. Use the Adjust from a level tab, but remember it is not at steady state yet; the Two levels tab handles a second non-steady-state level." });
-  r.push({ day: 7, when: "Day 5–7", why: "Second level, 3–5 days after the first, to see the trend." });
+  // No separate day 5–7 trend level (user's choice, fewer draws): the next one is the steady-state level.
   const ssd = Math.max(Math.ceil(out.plan.settle), 7);
-  if (isFinite(ssd) && ssd > 7) r.push({ day: ssd, when: `Day ${ssd}`, why: "Model estimate for 90% of steady state on this dose. Confirm the dose with this level." });
+  if (isFinite(ssd)) r.push({ day: ssd, when: `Day ${ssd}`, why: "Model estimate for 90% of steady state on this dose. Confirm the dose with this level." });
   r.push({ day: null, when: "Then", why: "Weekly while in hospital, then every 3–12 months once stable, and after any interacting drug, binding change, product change, or new seizures or toxicity." });
   out.recheck = r;
   return out;
@@ -1080,7 +1083,7 @@ function stopCalc(p, pm) {
   const restartDay = out.daysToTarget;
   out.restartDay = restartDay;
   const r = [];
-  if (restartDay > 0) r.push({ day: 0, when: "Before restarting", why: `Optional level when the model expects ${L(T)}. Worth doing if toxicity persists or the decline is uncertain (one level only, or ongoing absorption).` });
+  if (restartDay > 0) r.push({ day: null, ifToxic: true, when: "Before restart, only if still toxic", why: `Not routine. The model expects ${L(T)} at restart. Draw a level only if toxicity persists or the decline is uncertain (one level only, or ongoing absorption).` });
   r.push({ day: 5, when: "Day 5", why: "Early check on the restarted dose. Compare with the predicted trajectory." });
   const ssd = Math.max(Math.ceil(out.plan.settle || 0), 7);
   r.push({ day: ssd, when: `Day ${ssd}`, why: "Model estimate for 90% of steady state on the restart dose. Confirm the dose with this level." });
@@ -1422,7 +1425,8 @@ const corrected = (pm) =>Math.abs(pm.factor - 1) > 0.005;
 const correctedNote = (pm, Cnb) => (corrected(pm) ? [`Corrected for binding, the level is ${L(Cnb)}.`] : []);
 function recheckNote(items) {
   const when = items.filter((r) => r.day !== null && r.day !== undefined).map((r) => r.when.toLowerCase());
-  return when.length ? `Recheck levels: ${when.join(", ")}.` : "Recheck levels as routine.";
+  const toxic = items.some((r) => r.ifToxic) ? " Level before restart only if still toxic." : "";
+  return (when.length ? `Recheck levels: ${when.join(", ")}.` : "Recheck levels as routine.") + toxic;
 }
 function noteHTML(text) { return `<section class="card"><h2>Chart note</h2><textarea class="note" id="noteText" readonly aria-label="Chart note">${text.replace(/</g, "&lt;")}</textarea></section>`; }
 function chartSVG({ form, S, Vm, Km, points }) {
@@ -1637,7 +1641,7 @@ function renderStop(p) {
     </tbody></table></div><p class="hint">Levels in ${RU}. Km ${o.Km} mg/L, Vd ${fmt(pm.V, 1)} L; assumes absorption has finished.</p></section>`;
   const work = [...bindRows(pm), ["Levels, normal binding", `${Lv(o.C1)}${o.C2 > 0 ? ` → ${Lv(o.C2)}` : ""} ${RU}`], ["Vmax = V[Km·ln(C1/C2) + C1 − C2]/t", `${fmt(o.Vm, 0)} mg/day`], [`Vmax per kg (of ${fmt(pm.dosingWt, 1)} kg)`, `${fmt(o.VmPerKg, 1)} mg/kg/day`], ...patientRows(pm)];
   const note = [...correctedNote(pm, o.Cnow), ...(o.daysToTarget > 0 ? [`Hold: ${lines[0].text}`] : []), proposedNote(pl.form, pl.give, pl.rounded, o.daysToTarget > 0 ? "after the hold" : ""), `Expected level on the restart dose: ${L(pl.CnbNew)}.`,
-    `Recheck levels: ${o.recheck.filter((r) => r.when !== "Then").map((r) => r.when.toLowerCase()).join(", ")}.`].join("\n");
+    recheckNote(o.recheck)].join("\n");
   currentNote = note;
   const opts = optionsHTML(pl.rows, pl.form, pm.factor, null, "", `Restart options, levels in ${RU}. Options are ${stepText(pl)}.`);
   const workH = recheckHTML(o.recheck, o.daysToTarget * 24, "Day 0 is the restart. Draw troughs just before a dose.") + `<div class="two">${decl}${workHTML(work)}</div>` + noteHTML(note);
