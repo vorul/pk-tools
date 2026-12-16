@@ -1718,8 +1718,35 @@ function render() {
   const lim = PKUI.checkLimits({ age: p.age, wtKg: p.wt, htCm: p.ht * 2.54, scr: p.scr > 0 ? p.scr : NaN, sex: p.sex }, { set: "all", cg: p.scr > 0 && p.age >= 18 });
   if (PKUI.limitGate($("result"), lim, render)) { $("result").innerHTML = ""; currentNote = ""; return; }
   if (!(p.age >= 0) || !(p.sex === "M" || p.sex === "F") || !(p.wt > 0) || !(p.ht > 0)) { $("result").innerHTML = invalidHTML("Enter the patient's age, sex, weight and height."); currentNote = ""; return; }
+  currentNote = "";
   try { $("result").innerHTML = RENDER[activeTab](p); }
-  catch (e) { $("result").innerHTML = invalidHTML("Something in the inputs can't be calculated. Check for blank or zero values."); console.error(e); }
+  catch (e) { $("result").innerHTML = invalidHTML("Something in the inputs can't be calculated. Check for blank or zero values."); console.error(e); currentNote = ""; }
+  if (currentNote) { currentNote += "\n" + enteredText(); const t = $("noteText"); if (t) t.value = currentNote; }
+}
+
+// The inputs as entered, for the copied note: each control is replaced by its value (selects by their label, units from the unit button).
+function controlText(el) {
+  if (el.tagName === "SELECT") return el.selectedOptions[0] ? el.selectedOptions[0].text : "";
+  if (el.value === "") return "—";
+  const ub = el.nextElementSibling;
+  return ub && ub.classList.contains("ub") ? `${el.value} ${ub.textContent}` : el.value;
+}
+function filledText(node) {
+  const c = node.cloneNode(true), src = node.querySelectorAll("input, select");
+  let unticked = false; // a label that is itself an unticked checkbox drops out
+  c.querySelectorAll("input, select").forEach((el, i) => {
+    if (src[i].type !== "checkbox") el.replaceWith(src[i].id === "model" ? MODELS[curModel()] : controlText(src[i]));
+    else if (src[i].checked) el.remove();
+    else { const lab = el.closest("label.check") || el; if (lab === c) unticked = true; else lab.remove(); }
+  });
+  c.querySelectorAll("button.ub").forEach((b) => b.remove());
+  c.querySelectorAll(".arrow").forEach((a) => (a.textContent = " → "));
+  return unticked ? "" : c.textContent.replace(/ \((ask your lab|optional)\)/, "").replace(/\s+/g, " ").trim();
+}
+function enteredText() {
+  const pt = [...$("patientPanel").querySelectorAll(".fields > label")].filter((l) => !l.hidden && !/—$/.test(filledText(l))).map(filledText).filter(Boolean);
+  const tab = [...$(`panel-${activeTab}`).querySelectorAll(".line")].filter((l) => !l.hidden).map(filledText);
+  return `Patient: ${pt.join(", ")}.\nEntered (${$(`tab-${activeTab}`).textContent}): ${tab.join("; ")}.`;
 }
 
 function setTab(tab, push) {

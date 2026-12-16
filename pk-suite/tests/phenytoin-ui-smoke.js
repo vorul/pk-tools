@@ -105,6 +105,8 @@
   const note = ($("noteText") || {}).value || "";
   check("chart note includes the order and recheck plan", /Order|Then/.test(note) && /Recheck/.test(note), note.slice(0, 120));
   check("chart note uses the results unit", /µmol\/L/.test(note), note.slice(0, 120));
+  check("chart note lists the patient inputs", /Patient: .*Age 45 y.*Weight (70|69\.9) kg.*Albumin 44 g\/L/.test(note) && !/ICU/.test(note), note);
+  check("chart note lists the tab inputs", /Entered \(Adjust\): Taking ER capsules 100 mg q8h for 21 days; Level 32 µmol\/L → target 60 µmol\/L;/.test(note) && !/trough on/.test(note), note);
   click('#result button[data-act="opts"]'); click('#result button[data-act="work"]');
   check("panels close again", !/Daily dose options/.test($("result").textContent));
 
